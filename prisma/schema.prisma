@@ -1,0 +1,1531 @@
+// Outera — MVP schema per research/database-design (BC-01..BC-12, MVP scope).
+// Model & field names use snake_case to match the spec tables verbatim.
+// Money is always Decimal — never Float/number.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── BC-02 Tenancy ───────────────────────────
+
+model tenant {
+  id         String    @id @default(uuid())
+  name       String
+  slug       String    @unique
+  plan       String    @default("trial")
+  status     String    @default("active") // active | suspended | cancelled
+  created_at DateTime  @default(now())
+  updated_at DateTime  @updatedAt
+
+  companies   company[]
+  roles       role[]
+  memberships company_membership[]
+  users       app_user[]
+
+  @@map("tenant")
+}
+
+model company {
+  id                String   @id @default(uuid())
+  tenant_id         String
+  name              String
+  legal_name        String?
+  base_currency     String   @default("IDR")
+  fiscal_year_start Int      @default(1) // month 1-12
+  npwp              String?
+  nib               String?
+  pkp_status        Boolean  @default(false)
+  address           String?
+  phone             String?
+  email             String?
+  website           String?
+  logo_url          String?
+  date_format       String   @default("DD/MM/YYYY")
+  number_format     String   @default("id-ID")
+  status            String   @default("active")
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
+  deleted_at        DateTime?
+
+  tenant    tenant               @relation(fields: [tenant_id], references: [id])
+  branches  branch[]
+  warehouses warehouse[]
+  memberships company_membership[]
+  accounts  account[]
+  account_categories account_category[]
+  accounting_policies accounting_policy[]
+  accounting_periods  accounting_period[]
+  journal_entries     journal_entry[]
+  account_balances    account_balance[]
+  numbering_sequences numbering_sequence[]
+  contacts  contact[]
+  products  product[]
+  sales_invoices        sales_invoice[]
+  sales_quotes          sales_quote[]
+  sales_orders          sales_order[]
+  delivery_notes        delivery_note[]
+  customer_payments     customer_payment[]
+  receivables           receivable[]
+  customer_advances     customer_advance[]
+  credit_notes          credit_note[]
+  purchase_invoices     purchase_invoice[]
+  supplier_payments     supplier_payment[]
+  payables              payable[]
+  supplier_advances     supplier_advance[]
+  debit_notes           debit_note[]
+  expenses              expense[]
+  stock_movements       stock_movement[]
+  stock_opnames         stock_opname[]
+  tax_config            tax_config?
+  cash_accounts         cash_account[]
+  cash_transactions     cash_transaction[]
+  bank_transfers        bank_transfer[]
+  tax_transaction_lines tax_transaction_line[]
+  audit_logs            audit_log[]
+  idempotency_keys      idempotency_key[]
+  posting_registries    posting_registry[]
+
+  @@unique([tenant_id, name])
+  @@index([tenant_id])
+  @@map("company")
+}
+
+model branch {
+  id         String   @id @default(uuid())
+  tenant_id  String
+  company_id String
+  code       String
+  name       String
+  created_at DateTime @default(now())
+  deleted_at DateTime?
+
+  company    company     @relation(fields: [company_id], references: [id])
+  warehouses warehouse[]
+
+  @@unique([company_id, code])
+  @@index([tenant_id])
+  @@map("branch")
+}
+
+model warehouse {
+  id         String   @id @default(uuid())
+  tenant_id  String
+  company_id String
+  branch_id  String?
+  code       String
+  name       String
+  created_at DateTime @default(now())
+  deleted_at DateTime?
+
+  company company @relation(fields: [company_id], references: [id])
+  branch  branch? @relation(fields: [branch_id], references: [id])
+
+  @@unique([company_id, code])
+  @@index([tenant_id])
+  @@map("warehouse")
+}
+
+// ─────────────────────────── BC-01 IAM ───────────────────────────
+
+model app_user {
+  id            String   @id @default(uuid())
+  tenant_id     String
+  email         String   @unique
+  password_hash String
+  full_name     String
+  status        String   @default("active") // active | invited | disabled
+  last_login_at DateTime?
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  tenant tenant @relation(fields: [tenant_id], references: [id])
+  memberships company_membership[]
+  refresh_tokens refresh_token[]
+  audit_logs  audit_log[]
+
+  @@index([tenant_id])
+  @@map("app_user")
+}
+
+model refresh_token {
+  id          String    @id @default(uuid())
+  user_id     String
+  token_hash  String    @unique
+  expires_at  DateTime
+  revoked_at  DateTime?
+  created_at  DateTime  @default(now())
+
+  user app_user @relation(fields: [user_id], references: [id])
+
+  @@index([user_id])
+  @@map("refresh_token")
+}
+
+model role {
+  id        String   @id @default(uuid())
+  tenant_id String
+  name      String
+  is_system Boolean  @default(false)
+  created_at DateTime @default(now())
+  deleted_at DateTime?
+
+  tenant      tenant              @relation(fields: [tenant_id], references: [id])
+  permissions role_permission[]
+  memberships company_membership[]
+
+  @@unique([tenant_id, name])
+  @@map("role")
+}
+
+model permission {
+  id          String @id @default(uuid())
+  code        String @unique // e.g. "sales:post", "accounting:reverse"
+  description String?
+
+  roles role_permission[]
+
+  @@map("permission")
+}
+
+model role_permission {
+  role_id       String
+  permission_id String
+
+  role       role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  permission permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+
+  @@id([role_id, permission_id])
+  @@map("role_permission")
+}
+
+model company_membership {
+  id            String   @id @default(uuid())
+  tenant_id     String
+  company_id    String
+  user_id       String
+  role_id       String
+  branch_scope  String[] @default([])
+  created_at    DateTime @default(now())
+  deleted_at    DateTime?
+
+  tenant  tenant   @relation(fields: [tenant_id], references: [id])
+  company company  @relation(fields: [company_id], references: [id])
+  user    app_user @relation(fields: [user_id], references: [id])
+  role    role     @relation(fields: [role_id], references: [id])
+
+  @@unique([company_id, user_id])
+  @@index([tenant_id])
+  @@index([user_id])
+  @@map("company_membership")
+}
+
+// ─────────────────── BC-03 Accounting Core ───────────────────
+
+model account_category {
+  id             String @id @default(uuid())
+  tenant_id      String
+  company_id     String
+  code           String // e.g. ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE, COGS, OTHER_INCOME, OTHER_EXPENSE
+  name           String
+  normal_balance String // D | C
+  sort_order     Int    @default(0)
+
+  company  company   @relation(fields: [company_id], references: [id])
+  accounts account[]
+
+  @@unique([company_id, code])
+  @@index([tenant_id])
+  @@map("account_category")
+}
+
+model account {
+  id             String  @id @default(uuid())
+  tenant_id      String
+  company_id     String
+  code           String
+  name           String
+  category_id    String
+  parent_id      String?
+  is_header      Boolean @default(false)
+  is_posting     Boolean @default(true)
+  is_system      Boolean @default(false)
+  is_active      Boolean @default(true)
+  normal_balance String  @default("D") // D | C
+  description    String?
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+
+  company    company          @relation(fields: [company_id], references: [id])
+  category   account_category @relation(fields: [category_id], references: [id])
+  parent     account?         @relation("account_hierarchy", fields: [parent_id], references: [id])
+  children   account[]        @relation("account_hierarchy")
+
+  journal_lines        journal_line[]
+  account_balances     account_balance[]
+  cash_accounts        cash_account[]
+  expense_items        expense_item[]
+  sales_invoice_items  sales_invoice_item[]
+  purchase_invoice_items purchase_invoice_item[]
+  ar_default_contacts  contact[] @relation("contact_ar_account")
+  ap_default_contacts  contact[] @relation("contact_ap_account")
+  products_income      product[] @relation("product_income_account")
+  products_expense     product[] @relation("product_expense_account")
+  products_inventory   product[] @relation("product_inventory_account")
+  payment_deductions   payment_deduction[]
+  payable_deductions   payable_deduction[]
+
+  @@unique([company_id, code])
+  @@index([tenant_id])
+  @@index([category_id])
+  @@map("account")
+}
+
+model accounting_policy {
+  id                  String   @id @default(uuid())
+  tenant_id           String
+  company_id          String
+  version             Int      @default(1)
+  basis               String   @default("accrual") // accrual | cash
+  inventory_method    String   @default("FIFO")    // FIFO | WAVG (placeholder, no inventory in MVP)
+  depreciation_method String   @default("straight_line")
+  revenue_policy      String   @default("on_invoice")
+  rounding            String   @default("half_up")
+  week_start          String   @default("monday")
+  auto_post_invoice   Boolean  @default(true)
+  allow_negative_stock Boolean @default(false)
+  partial_allocation  Boolean  @default(true)
+  reversal_approval   Boolean  @default(false)
+  cogs_at             String   @default("delivery") // delivery | invoice
+  ppn_default         Decimal  @default(11) @db.Decimal(10, 4)
+  ppn_self_borne      Boolean  @default(false)
+  locked_after_tx     Boolean  @default(false)
+  created_at          DateTime @default(now())
+
+  company company @relation(fields: [company_id], references: [id])
+
+  @@unique([company_id, version])
+  @@index([tenant_id])
+  @@map("accounting_policy")
+}
+
+model accounting_period {
+  id          String    @id @default(uuid())
+  tenant_id   String
+  company_id  String
+  start_date  DateTime  @db.Date
+  end_date    DateTime  @db.Date
+  status      String    @default("open") // open | soft | hard
+  closed_by   String?
+  closed_at   DateTime?
+  created_at  DateTime  @default(now())
+
+  company company @relation(fields: [company_id], references: [id])
+
+  @@unique([company_id, start_date, end_date])
+  @@index([tenant_id])
+  @@map("accounting_period")
+}
+
+model journal_entry {
+  id              String    @id @default(uuid())
+  tenant_id       String
+  company_id      String
+  doc_no          String
+  journal_type    String    @default("manual") // manual | auto | recurring | reversal
+  txn_date        DateTime  @db.Date
+  posting_date    DateTime  @db.Date
+  period_id       String?
+  description     String?
+  reference       String?
+  source_type     String?   // sales_invoice | customer_payment | purchase_invoice | supplier_payment | expense | cash_transaction | bank_transfer | manual
+  source_id       String?
+  currency        String    @default("IDR")
+  fx_rate         Decimal   @default(1) @db.Decimal(20, 8)
+  status          String    @default("posted") // draft | posted | reversed
+  reversal_of_id  String?
+  reversed_by_id  String?
+  total_debit     Decimal   @db.Decimal(20, 2)
+  total_credit    Decimal   @db.Decimal(20, 2)
+  created_by      String?
+  posted_by       String?
+  posted_at       DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  company company @relation(fields: [company_id], references: [id])
+  lines   journal_line[]
+
+  reversal_of journal_entry?  @relation("journal_reversal", fields: [reversal_of_id], references: [id])
+  reversals   journal_entry[] @relation("journal_reversal")
+
+  sales_invoices     sales_invoice[]
+  delivery_notes     delivery_note[]
+  customer_payments  customer_payment[]
+  purchase_invoices  purchase_invoice[]
+  supplier_payments  supplier_payment[]
+  expenses           expense[]
+  cash_transactions  cash_transaction[]
+  bank_transfers     bank_transfer[]
+  stock_opnames      stock_opname[]
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, posting_date])
+  @@index([company_id, source_type, source_id])
+  @@index([company_id, status])
+  @@map("journal_entry")
+}
+
+model journal_line {
+  id           String  @id @default(uuid())
+  tenant_id    String
+  journal_id   String
+  account_id   String
+  debit        Decimal @default(0) @db.Decimal(20, 2)
+  credit       Decimal @default(0) @db.Decimal(20, 2)
+  description  String?
+  contact_id   String?
+  sort_order   Int     @default(0)
+
+  journal journal_entry @relation(fields: [journal_id], references: [id], onDelete: Cascade)
+  account account       @relation(fields: [account_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([journal_id])
+  @@index([account_id])
+  @@map("journal_line")
+}
+
+// Idempotency: one source document → exactly one journal (V-06).
+model posting_registry {
+  id          String   @id @default(uuid())
+  tenant_id   String
+  company_id  String
+  source_type String
+  source_id   String
+  journal_id  String
+  created_at  DateTime @default(now())
+
+  company company @relation(fields: [company_id], references: [id])
+
+  @@unique([company_id, source_type, source_id])
+  @@index([tenant_id])
+  @@map("posting_registry")
+}
+
+// Running balance projection per account per period (reconciled to journal_lines).
+model account_balance {
+  id         String  @id @default(uuid())
+  tenant_id  String
+  company_id String
+  account_id String
+  period_id  String?
+  year       Int
+  month      Int
+  debit      Decimal @default(0) @db.Decimal(20, 2)
+  credit     Decimal @default(0) @db.Decimal(20, 2)
+  balance    Decimal @default(0) @db.Decimal(20, 2) // signed, + = normal debit
+
+  company company @relation(fields: [company_id], references: [id])
+  account account @relation(fields: [account_id], references: [id])
+
+  @@unique([company_id, account_id, year, month])
+  @@index([tenant_id])
+  @@map("account_balance")
+}
+
+model numbering_sequence {
+  id           String  @id @default(uuid())
+  tenant_id    String
+  company_id   String
+  doc_type     String // sales_invoice | purchase_invoice | customer_payment | supplier_payment | journal_entry | expense | cash_transaction | credit_note | ...
+  prefix       String
+  next_number  Int     @default(1)
+  padding      Int     @default(5)
+  reset_policy String  @default("none") // none | monthly | yearly
+
+  company company @relation(fields: [company_id], references: [id])
+
+  @@unique([company_id, doc_type])
+  @@index([tenant_id])
+  @@map("numbering_sequence")
+}
+
+// ─────────────────────────── Tax (BC-12) ───────────────────────────
+
+model tax_code {
+  id           String   @id @default(uuid())
+  tenant_id    String
+  code         String // PPN_OUT_11, PPN_IN_11, PPH23_2, ...
+  name         String
+  type         String // PPN_IN | PPN_OUT | PPH_WHT | E_METERAI | LAINNYA
+  direction    String // in | out | none
+  gl_account_id String?
+  is_active    Boolean  @default(true)
+  created_at   DateTime @default(now())
+  deleted_at   DateTime?
+
+  rates    tax_rate[]
+  tx_lines tax_transaction_line[]
+  sales_items     sales_invoice_item[]
+  sales_quote_items sales_quote_item[]
+  sales_order_items sales_order_item[]
+  purchase_items  purchase_invoice_item[]
+
+  @@unique([tenant_id, code])
+  @@map("tax_code")
+}
+
+model tax_config {
+  id                   String   @id @default(uuid())
+  tenant_id            String
+  company_id           String   @unique
+  pkp_status           Boolean  @default(true)
+  ppn_rate             Decimal  @default(11) @db.Decimal(10, 4)
+  ppn_lm_rate          Decimal  @default(0) @db.Decimal(10, 4)
+  ppn_self_borne       Boolean  @default(false)
+  pph23_rate           Decimal  @default(2) @db.Decimal(10, 4)
+  pph42_rate           Decimal  @default(0.5) @db.Decimal(10, 4)
+  pph21_threshold      Decimal  @default(54000000) @db.Decimal(20, 2)
+  efaktur_npwp         String?
+  faktur_series        String?
+  spt_due_day          Int      @default(15)
+  efaktur_integration  String?  // coretax | djp | null
+  created_at           DateTime @default(now())
+  updated_at           DateTime @updatedAt
+
+  company company @relation(fields: [company_id], references: [id])
+
+  @@index([tenant_id])
+  @@map("tax_config")
+}
+
+model tax_rate {
+  id             String    @id @default(uuid())
+  tenant_id      String
+  tax_code_id    String
+  rate           Decimal   @db.Decimal(10, 4)
+  inclusive      Boolean   @default(false)
+  effective_from DateTime  @db.Date
+  effective_to   DateTime? @db.Date
+  regulation_ref String?
+  status         String    @default("active")
+
+  tax_code tax_code @relation(fields: [tax_code_id], references: [id])
+
+  @@unique([tax_code_id, effective_from])
+  @@index([tenant_id])
+  @@map("tax_rate")
+}
+
+model tax_transaction_line {
+  id            String  @id @default(uuid())
+  tenant_id     String
+  company_id    String
+  doc_type      String // sales_invoice | purchase_invoice
+  doc_id        String
+  doc_line_id   String?
+  tax_code_id   String
+  taxable_base  Decimal @db.Decimal(20, 2)
+  rate_snapshot Decimal @db.Decimal(10, 4)
+  tax_amount    Decimal @db.Decimal(20, 2)
+  direction     String // in | out
+  doc_date      DateTime @db.Date
+  created_at    DateTime @default(now())
+
+  company  company  @relation(fields: [company_id], references: [id])
+  tax_code tax_code @relation(fields: [tax_code_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([company_id, doc_type, doc_id])
+  @@map("tax_transaction_line")
+}
+
+model currency {
+  code     String @id // IDR, USD, ...
+  tenant_id String
+  name     String
+  decimals Int    @default(2)
+
+  @@map("currency")
+}
+
+model exchange_rate {
+  id       String   @id @default(uuid())
+  tenant_id String
+  from_ccy String
+  to_ccy   String
+  rate     Decimal  @db.Decimal(20, 8)
+  rate_date DateTime @db.Date
+  source   String?
+
+  @@unique([tenant_id, from_ccy, to_ccy, rate_date])
+  @@map("exchange_rate")
+}
+
+// ─────────────────── BC-04 Master Data ───────────────────
+
+model contact {
+  id            String   @id @default(uuid())
+  tenant_id     String
+  company_id    String
+  code          String
+  name          String
+  is_customer   Boolean  @default(false)
+  is_supplier   Boolean  @default(false)
+  email         String?
+  phone         String?
+  npwp          String?
+  pkp_status    Boolean  @default(false)
+  billing_address String?
+  shipping_address String?
+  pic_name      String?
+  payment_terms Int      @default(30) // days (Net N)
+  credit_limit  Decimal? @db.Decimal(20, 2)
+  preferred_method String? // e.g. transfer | cash | giro | qris
+  ar_account_id String?
+  ap_account_id String?
+  notes         String?
+  is_active     Boolean  @default(true)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+  deleted_at    DateTime?
+
+  company     company  @relation(fields: [company_id], references: [id])
+  ar_account  account? @relation("contact_ar_account", fields: [ar_account_id], references: [id])
+  ap_account  account? @relation("contact_ap_account", fields: [ap_account_id], references: [id])
+
+  sales_invoices    sales_invoice[]
+  sales_quotes      sales_quote[]
+  sales_orders      sales_order[]
+  customer_payments customer_payment[]
+  receivables       receivable[]
+  customer_advances customer_advance[]
+  credit_notes      credit_note[]
+  purchase_invoices purchase_invoice[]
+  supplier_payments supplier_payment[]
+  payables          payable[]
+  supplier_advances supplier_advance[]
+  debit_notes       debit_note[]
+  expenses          expense[]
+  cash_transactions cash_transaction[]
+
+  @@unique([company_id, code])
+  @@index([tenant_id])
+  @@index([company_id, is_customer])
+  @@index([company_id, is_supplier])
+  @@map("contact")
+}
+
+model product {
+  id                    String   @id @default(uuid())
+  tenant_id             String
+  company_id            String
+  code                  String
+  name                  String
+  type                  String   @default("service") // service | stock | non_stock | asset
+  description           String?
+  unit                  String   @default("pcs")
+  unit_price            Decimal  @default(0) @db.Decimal(20, 2)
+  purchase_price        Decimal  @default(0) @db.Decimal(20, 2)
+  stock                 Decimal  @default(0) @db.Decimal(20, 4)
+  income_account_id     String?
+  expense_account_id    String?
+  inventory_account_id  String?
+  is_active             Boolean  @default(true)
+  created_at            DateTime @default(now())
+  updated_at            DateTime @updatedAt
+  deleted_at            DateTime?
+
+  company           company  @relation(fields: [company_id], references: [id])
+  income_account    account? @relation("product_income_account", fields: [income_account_id], references: [id])
+  expense_account   account? @relation("product_expense_account", fields: [expense_account_id], references: [id])
+  inventory_account account? @relation("product_inventory_account", fields: [inventory_account_id], references: [id])
+
+  sales_invoice_items    sales_invoice_item[]
+  sales_quote_items      sales_quote_item[]
+  sales_order_items      sales_order_item[]
+  delivery_note_items    delivery_note_item[]
+  purchase_invoice_items purchase_invoice_item[]
+  stock_movements        stock_movement[]
+  stock_opname_items     stock_opname_item[]
+
+  @@unique([company_id, code])
+  @@index([tenant_id])
+  @@map("product")
+}
+
+// ─────────────────── Inventory: mutasi stok + opname ───────────────────
+
+model stock_movement {
+  id            String   @id @default(uuid())
+  tenant_id     String
+  company_id    String
+  doc_no        String
+  txn_date      DateTime @db.Date
+  product_id    String
+  type          String // sale | purchase | opname | void
+  qty           Decimal @db.Decimal(20, 4) // signed: + masuk, - keluar
+  balance_after Decimal @db.Decimal(20, 4)
+  source_type   String? // sales_invoice | purchase_invoice | stock_opname
+  source_id     String?
+  source_doc_no String?
+  created_at    DateTime @default(now())
+
+  company company @relation(fields: [company_id], references: [id])
+  product product @relation(fields: [product_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, product_id, txn_date])
+  @@map("stock_movement")
+}
+
+model stock_opname {
+  id          String    @id @default(uuid())
+  tenant_id   String
+  company_id  String
+  doc_no      String
+  opname_date DateTime  @db.Date
+  status      String    @default("posted")
+  notes       String?
+  journal_id  String?
+  created_by  String?
+  created_at  DateTime  @default(now())
+
+  company       company            @relation(fields: [company_id], references: [id])
+  journal_entry journal_entry?     @relation(fields: [journal_id], references: [id])
+  items         stock_opname_item[]
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@map("stock_opname")
+}
+
+model stock_opname_item {
+  id           String  @id @default(uuid())
+  opname_id    String
+  product_id   String
+  system_qty   Decimal @db.Decimal(20, 4)
+  physical_qty Decimal @db.Decimal(20, 4)
+  diff         Decimal @db.Decimal(20, 4)
+  unit_cost    Decimal @db.Decimal(20, 2)
+
+  opname  stock_opname @relation(fields: [opname_id], references: [id], onDelete: Cascade)
+  product product      @relation(fields: [product_id], references: [id])
+
+  @@index([opname_id])
+  @@map("stock_opname_item")
+}
+
+// ─────────────────── BC-05 Sales + BC-07 AR ───────────────────
+
+model sales_invoice {
+  id           String   @id @default(uuid())
+  tenant_id    String
+  company_id   String
+  customer_id  String
+  doc_no       String
+  invoice_date DateTime @db.Date
+  due_date     DateTime @db.Date
+  subtotal     Decimal  @db.Decimal(20, 2)
+  discount     Decimal  @default(0) @db.Decimal(20, 2)
+  tax_total    Decimal  @default(0) @db.Decimal(20, 2)
+  other_cost   Decimal  @default(0) @db.Decimal(20, 2)
+  total        Decimal  @db.Decimal(20, 2)
+  outstanding  Decimal  @default(0) @db.Decimal(20, 2) // projection: total - allocated
+  status       String   @default("draft") // draft | posted | partial | paid | cancelled
+  currency     String   @default("IDR")
+  fx_rate      Decimal  @default(1) @db.Decimal(20, 8)
+  posted_journal_id String?
+  notes        String?
+  sent_at      DateTime?
+  created_by   String?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  company  company @relation(fields: [company_id], references: [id])
+  customer contact @relation(fields: [customer_id], references: [id])
+
+  items      sales_invoice_item[]
+  sales_orders sales_order[]
+  receivable receivable?
+  allocations payment_allocation[]
+  credit_notes credit_note[]
+  journal_entry journal_entry? @relation(fields: [posted_journal_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, status])
+  @@index([company_id, invoice_date])
+  @@index([customer_id])
+  @@map("sales_invoice")
+}
+
+model sales_invoice_item {
+  id           String  @id @default(uuid())
+  tenant_id    String
+  invoice_id   String
+  product_id   String?
+  description  String
+  qty          Decimal @default(1) @db.Decimal(20, 4)
+  uom          String  @default("pcs")
+  unit_price   Decimal @db.Decimal(20, 2)
+  discount     Decimal @default(0) @db.Decimal(20, 2)
+  tax_code_id  String?
+  tax_amount   Decimal @default(0) @db.Decimal(20, 2)
+  line_total   Decimal @db.Decimal(20, 2)
+  revenue_account_id String?
+  sort_order   Int     @default(0)
+
+  invoice sales_invoice @relation(fields: [invoice_id], references: [id], onDelete: Cascade)
+  product product?      @relation(fields: [product_id], references: [id])
+  tax_code tax_code?    @relation(fields: [tax_code_id], references: [id])
+  revenue_account account? @relation(fields: [revenue_account_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([invoice_id])
+  @@map("sales_invoice_item")
+}
+
+model customer_payment {
+  id               String   @id @default(uuid())
+  tenant_id        String
+  company_id       String
+  customer_id      String
+  doc_no           String
+  payment_date     DateTime @db.Date
+  amount           Decimal  @db.Decimal(20, 2)
+  allocated_amount Decimal  @default(0) @db.Decimal(20, 2)
+  unallocated      Decimal  @default(0) @db.Decimal(20, 2) // → advance (Pendapatan Diterima Dimuka)
+  method           String   @default("transfer") // transfer | cash | giro | other
+  cash_account_id  String?
+  reference        String?
+  status           String   @default("confirmed") // confirmed | cancelled
+  journal_id       String?
+  notes            String?
+  created_by       String?
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  company  company @relation(fields: [company_id], references: [id])
+  customer contact @relation(fields: [customer_id], references: [id])
+  cash_account cash_account? @relation(fields: [cash_account_id], references: [id])
+  journal_entry journal_entry? @relation(fields: [journal_id], references: [id])
+
+  allocations payment_allocation[]
+  deductions  payment_deduction[]
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, payment_date])
+  @@index([customer_id])
+  @@map("customer_payment")
+}
+
+model payment_allocation {
+  id              String  @id @default(uuid())
+  tenant_id       String
+  payment_id      String
+  invoice_id      String
+  receivable_id   String?
+  amount          Decimal @db.Decimal(20, 2)
+  allocation_date DateTime @db.Date
+
+  payment    customer_payment @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+  invoice    sales_invoice    @relation(fields: [invoice_id], references: [id])
+  receivable receivable?      @relation(fields: [receivable_id], references: [id])
+
+  @@unique([payment_id, invoice_id])
+  @@index([tenant_id])
+  @@index([invoice_id])
+  @@map("payment_allocation")
+}
+
+// Potongan pembayaran (admin bank, selisih kurs, pajak dipotong, diskon pelunasan)
+// — menambah kapasitas pelunasan: alokasi ≤ amount + Σ deductions.
+model payment_deduction {
+  id          String   @id @default(uuid())
+  tenant_id   String
+  payment_id  String
+  kind        String   @default("other") // admin_fee | fx_diff | tax_withholding | discount | other
+  account_id  String
+  amount      Decimal  @db.Decimal(20, 2)
+  description String?
+
+  payment customer_payment @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+  account account          @relation(fields: [account_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([account_id])
+  @@map("payment_deduction")
+}
+
+// AR subledger — one row per posted invoice.
+model receivable {
+  id              String   @id @default(uuid())
+  tenant_id       String
+  company_id      String
+  customer_id     String
+  invoice_id      String
+  amount          Decimal  @db.Decimal(20, 2)
+  paid_amount     Decimal  @default(0) @db.Decimal(20, 2)
+  returned_amount Decimal  @default(0) @db.Decimal(20, 2)
+  writtenoff_amount Decimal @default(0) @db.Decimal(20, 2)
+  outstanding     Decimal  @db.Decimal(20, 2)
+  due_date        DateTime @db.Date
+  status          String   @default("open") // open | partial | paid | writtenoff
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  company  company       @relation(fields: [company_id], references: [id])
+  customer contact       @relation(fields: [customer_id], references: [id])
+  invoice  sales_invoice @relation(fields: [invoice_id], references: [id])
+
+  allocations payment_allocation[]
+
+  @@unique([invoice_id])
+  @@index([tenant_id])
+  @@index([company_id, status])
+  @@index([customer_id])
+  @@index([due_date])
+  @@map("receivable")
+}
+
+model customer_advance {
+  id                String   @id @default(uuid())
+  tenant_id         String
+  company_id        String
+  customer_id       String
+  doc_no            String
+  amount            Decimal  @db.Decimal(20, 2)
+  applied_amount    Decimal  @default(0) @db.Decimal(20, 2)
+  remaining         Decimal  @db.Decimal(20, 2)
+  source_payment_id String?
+  status            String   @default("open") // open | applied | exhausted
+  journal_id        String?
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
+
+  company  company @relation(fields: [company_id], references: [id])
+  customer contact @relation(fields: [customer_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@map("customer_advance")
+}
+
+model credit_note {
+  id            String   @id @default(uuid())
+  tenant_id     String
+  company_id    String
+  customer_id   String
+  invoice_id    String?
+  doc_no        String
+  reason        String?
+  amount        Decimal  @db.Decimal(20, 2)
+  applied_amount Decimal @default(0) @db.Decimal(20, 2)
+  status        String   @default("posted")
+  journal_id    String?
+  created_at    DateTime @default(now())
+
+  company  company        @relation(fields: [company_id], references: [id])
+  customer contact        @relation(fields: [customer_id], references: [id])
+  invoice  sales_invoice? @relation(fields: [invoice_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@map("credit_note")
+}
+
+// ─────────────────── BC-06 Purchasing + BC-08 AP ───────────────────
+
+model purchase_invoice {
+  id                 String   @id @default(uuid())
+  tenant_id          String
+  company_id         String
+  supplier_id        String
+  doc_no             String
+  supplier_invoice_no String?
+  invoice_date       DateTime @db.Date
+  due_date           DateTime @db.Date
+  subtotal           Decimal  @db.Decimal(20, 2)
+  discount           Decimal  @default(0) @db.Decimal(20, 2)
+  tax_total          Decimal  @default(0) @db.Decimal(20, 2)
+  total              Decimal  @db.Decimal(20, 2)
+  outstanding        Decimal  @default(0) @db.Decimal(20, 2)
+  status             String   @default("draft") // draft | posted | partial | paid | cancelled
+  currency           String   @default("IDR")
+  fx_rate            Decimal  @default(1) @db.Decimal(20, 8)
+  posted_journal_id  String?
+  notes              String?
+  created_by         String?
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  company  company @relation(fields: [company_id], references: [id])
+  supplier contact @relation(fields: [supplier_id], references: [id])
+
+  items      purchase_invoice_item[]
+  payable    payable?
+  allocations payable_allocation[]
+  debit_notes debit_note[]
+  journal_entry journal_entry? @relation(fields: [posted_journal_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@unique([company_id, supplier_id, supplier_invoice_no])
+  @@index([tenant_id])
+  @@index([company_id, status])
+  @@index([company_id, invoice_date])
+  @@index([supplier_id])
+  @@map("purchase_invoice")
+}
+
+model purchase_invoice_item {
+  id           String  @id @default(uuid())
+  tenant_id    String
+  invoice_id   String
+  product_id   String?
+  description  String
+  qty          Decimal @default(1) @db.Decimal(20, 4)
+  unit_price   Decimal @db.Decimal(20, 2)
+  discount     Decimal @default(0) @db.Decimal(20, 2)
+  tax_code_id  String?
+  tax_amount   Decimal @default(0) @db.Decimal(20, 2)
+  line_total   Decimal @db.Decimal(20, 2)
+  account_id   String? // expense/asset account
+  sort_order   Int     @default(0)
+
+  invoice  purchase_invoice @relation(fields: [invoice_id], references: [id], onDelete: Cascade)
+  product  product?         @relation(fields: [product_id], references: [id])
+  tax_code tax_code?        @relation(fields: [tax_code_id], references: [id])
+  account  account?         @relation(fields: [account_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([invoice_id])
+  @@map("purchase_invoice_item")
+}
+
+model supplier_payment {
+  id               String   @id @default(uuid())
+  tenant_id        String
+  company_id       String
+  supplier_id      String
+  doc_no           String
+  payment_date     DateTime @db.Date
+  amount           Decimal  @db.Decimal(20, 2)
+  allocated_amount Decimal  @default(0) @db.Decimal(20, 2)
+  unallocated      Decimal  @default(0) @db.Decimal(20, 2)
+  method           String   @default("transfer")
+  cash_account_id  String?
+  reference        String?
+  status           String   @default("confirmed") // confirmed | cancelled
+  journal_id       String?
+  notes            String?
+  created_by       String?
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  company  company @relation(fields: [company_id], references: [id])
+  supplier contact @relation(fields: [supplier_id], references: [id])
+  cash_account cash_account? @relation(fields: [cash_account_id], references: [id])
+  journal_entry journal_entry? @relation(fields: [journal_id], references: [id])
+
+  allocations payable_allocation[]
+  deductions  payable_deduction[]
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, payment_date])
+  @@index([supplier_id])
+  @@map("supplier_payment")
+}
+
+model payable_allocation {
+  id              String  @id @default(uuid())
+  tenant_id       String
+  payment_id      String
+  invoice_id      String
+  payable_id      String?
+  amount          Decimal @db.Decimal(20, 2)
+  allocation_date DateTime @db.Date
+
+  payment  supplier_payment @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+  invoice  purchase_invoice @relation(fields: [invoice_id], references: [id])
+  payable  payable?         @relation(fields: [payable_id], references: [id])
+
+  @@unique([payment_id, invoice_id])
+  @@index([tenant_id])
+  @@index([invoice_id])
+  @@map("payable_allocation")
+}
+
+// Potongan pembayaran pemasok (PPh dipotong, selisih kurs, biaya admin).
+model payable_deduction {
+  id          String   @id @default(uuid())
+  tenant_id   String
+  payment_id  String
+  kind        String   @default("other")
+  account_id  String
+  amount      Decimal  @db.Decimal(20, 2)
+  description String?
+
+  payment supplier_payment @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+  account account          @relation(fields: [account_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([account_id])
+  @@map("payable_deduction")
+}
+
+model payable {
+  id                String   @id @default(uuid())
+  tenant_id         String
+  company_id        String
+  supplier_id       String
+  invoice_id        String
+  amount            Decimal  @db.Decimal(20, 2)
+  paid_amount       Decimal  @default(0) @db.Decimal(20, 2)
+  returned_amount   Decimal  @default(0) @db.Decimal(20, 2)
+  writtenoff_amount Decimal  @default(0) @db.Decimal(20, 2)
+  outstanding       Decimal  @db.Decimal(20, 2)
+  due_date          DateTime @db.Date
+  status            String   @default("open") // open | partial | paid | writtenoff
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
+
+  company  company          @relation(fields: [company_id], references: [id])
+  supplier contact          @relation(fields: [supplier_id], references: [id])
+  invoice  purchase_invoice @relation(fields: [invoice_id], references: [id])
+
+  allocations payable_allocation[]
+
+  @@unique([invoice_id])
+  @@index([tenant_id])
+  @@index([company_id, status])
+  @@index([supplier_id])
+  @@index([due_date])
+  @@map("payable")
+}
+
+model supplier_advance {
+  id             String   @id @default(uuid())
+  tenant_id      String
+  company_id     String
+  supplier_id    String
+  doc_no         String
+  amount         Decimal  @db.Decimal(20, 2)
+  applied_amount Decimal  @default(0) @db.Decimal(20, 2)
+  remaining      Decimal  @db.Decimal(20, 2)
+  status         String   @default("open")
+  journal_id     String?
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+
+  company  company @relation(fields: [company_id], references: [id])
+  supplier contact @relation(fields: [supplier_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@map("supplier_advance")
+}
+
+model debit_note {
+  id            String   @id @default(uuid())
+  tenant_id     String
+  company_id    String
+  supplier_id   String
+  invoice_id    String?
+  doc_no        String
+  reason        String?
+  amount        Decimal  @db.Decimal(20, 2)
+  applied_amount Decimal @default(0) @db.Decimal(20, 2)
+  status        String   @default("posted")
+  journal_id    String?
+  created_at    DateTime @default(now())
+
+  company  company           @relation(fields: [company_id], references: [id])
+  supplier contact           @relation(fields: [supplier_id], references: [id])
+  invoice  purchase_invoice? @relation(fields: [invoice_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@map("debit_note")
+}
+
+// ─────────────────── Expenses (BC-06-lite) ───────────────────
+
+model expense {
+  id           String   @id @default(uuid())
+  tenant_id    String
+  company_id   String
+  contact_id   String? // payee/vendor
+  doc_no       String
+  expense_date DateTime @db.Date
+  subtotal     Decimal  @db.Decimal(20, 2)
+  tax_total    Decimal  @default(0) @db.Decimal(20, 2)
+  total        Decimal  @db.Decimal(20, 2)
+  status       String   @default("draft") // draft | posted | cancelled
+  payment_method String @default("cash") // cash | credit (→AP)
+  cash_account_id String?
+  posted_journal_id String?
+  category     String? // Sewa | Utilitas | Entertain | Software | Transport | ATK | …
+  payee        String? // nama vendor/penerima (free text)
+  is_reimbursable Boolean @default(false)
+  notes        String?
+  created_by   String?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  company  company         @relation(fields: [company_id], references: [id])
+  contact  contact?        @relation(fields: [contact_id], references: [id])
+  cash_account cash_account? @relation(fields: [cash_account_id], references: [id])
+  journal_entry journal_entry? @relation(fields: [posted_journal_id], references: [id])
+  items    expense_item[]
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, expense_date])
+  @@index([company_id, status])
+  @@map("expense")
+}
+
+model expense_item {
+  id          String  @id @default(uuid())
+  tenant_id   String
+  expense_id  String
+  account_id  String // expense account
+  description String
+  amount      Decimal @db.Decimal(20, 2)
+  sort_order  Int     @default(0)
+
+  expense expense @relation(fields: [expense_id], references: [id], onDelete: Cascade)
+  account account @relation(fields: [account_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([expense_id])
+  @@map("expense_item")
+}
+
+// ─────────────────── BC-10 Cash & Bank ───────────────────
+
+model cash_account {
+  id         String   @id @default(uuid())
+  tenant_id  String
+  company_id String
+  account_id String // GL account (1-1100 dst)
+  type       String   @default("bank") // cash | bank | giro
+  bank_name  String?
+  account_no String?
+  currency   String   @default("IDR")
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now())
+  deleted_at DateTime?
+
+  company company @relation(fields: [company_id], references: [id])
+  account account @relation(fields: [account_id], references: [id])
+
+  transactions      cash_transaction[]
+  customer_payments customer_payment[]
+  supplier_payments supplier_payment[]
+  expenses          expense[]
+  transfers_out     bank_transfer[] @relation("transfer_from")
+  transfers_in      bank_transfer[] @relation("transfer_to")
+
+  @@unique([company_id, account_no])
+  @@unique([company_id, account_id])
+  @@index([tenant_id])
+  @@map("cash_account")
+}
+
+model cash_transaction {
+  id              String   @id @default(uuid())
+  tenant_id       String
+  company_id      String
+  cash_account_id String
+  doc_no          String
+  txn_date        DateTime @db.Date
+  direction       String // in | out
+  amount          Decimal  @db.Decimal(20, 2)
+  contact_id      String?
+  category        String?  // other_income | other_expense | transfer | payment
+  account_id      String?  // offset GL account
+  source_type     String?
+  source_id       String?
+  reference       String?
+  description     String?
+  journal_id      String?
+  reconciled_status String @default("unrecon") // unrecon | matched | recon
+  created_by      String?
+  created_at      DateTime @default(now())
+
+  company      company       @relation(fields: [company_id], references: [id])
+  cash_account cash_account  @relation(fields: [cash_account_id], references: [id])
+  contact      contact?      @relation(fields: [contact_id], references: [id])
+  journal_entry journal_entry? @relation(fields: [journal_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([cash_account_id, txn_date])
+  @@map("cash_transaction")
+}
+
+model bank_transfer {
+  id              String   @id @default(uuid())
+  tenant_id       String
+  company_id      String
+  from_account_id String
+  to_account_id   String
+  doc_no          String
+  amount          Decimal  @db.Decimal(20, 2)
+  txn_date        DateTime @db.Date
+  reference       String?
+  description     String?
+  journal_id      String?
+  created_at      DateTime @default(now())
+
+  company      company      @relation(fields: [company_id], references: [id])
+  from_account cash_account @relation("transfer_from", fields: [from_account_id], references: [id])
+  to_account   cash_account @relation("transfer_to", fields: [to_account_id], references: [id])
+  journal_entry journal_entry? @relation(fields: [journal_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@map("bank_transfer")
+}
+
+// ─────────────────── System ───────────────────
+
+model audit_log {
+  id         String   @id @default(uuid())
+  tenant_id  String
+  company_id String?
+  user_id    String?
+  action     String // create | update | delete | post | reverse | login | ...
+  entity     String // table/doc name
+  entity_id  String?
+  summary    String?
+  changes    Json?
+  ip         String?
+  created_at DateTime @default(now())
+
+  company company?  @relation(fields: [company_id], references: [id])
+  user    app_user? @relation(fields: [user_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([company_id, entity, entity_id])
+  @@index([created_at])
+  @@map("audit_log")
+}
+
+// API-layer idempotency: Idempotency-Key → stored response replay.
+model idempotency_key {
+  id          String   @id @default(uuid())
+  tenant_id   String
+  company_id  String?
+  key         String
+  method      String
+  path        String
+  status_code Int?
+  response    Json?
+  created_at  DateTime @default(now())
+
+  company company? @relation(fields: [company_id], references: [id])
+
+  @@unique([tenant_id, key])
+  @@index([company_id])
+  @@map("idempotency_key")
+}
+
+model attachment {
+  id          String   @id @default(uuid())
+  tenant_id   String
+  entity_type String
+  entity_id   String
+  file_name   String
+  mime_type   String?
+  size        Int?
+  url         String
+  created_at  DateTime @default(now())
+
+  @@index([tenant_id])
+  @@index([entity_type, entity_id])
+  @@map("attachment")
+}
+
+model sales_quote {
+  id           String   @id @default(uuid())
+  tenant_id    String
+  company_id   String
+  customer_id  String
+  doc_no       String
+  quote_date   DateTime @db.Date
+  valid_until  DateTime @db.Date
+  reference    String?
+  payment_terms Int    @default(30)
+  currency     String   @default("IDR")
+  status       String   @default("draft") // draft | sent | accepted | rejected | converted
+  revision     Int      @default(1)
+  revisions    Json?    // [{rev, date, note, by}]
+  subtotal     Decimal  @db.Decimal(20, 2)
+  discount     Decimal  @default(0) @db.Decimal(20, 2)
+  tax_total    Decimal  @default(0) @db.Decimal(20, 2)
+  other_cost   Decimal  @default(0) @db.Decimal(20, 2)
+  total        Decimal  @db.Decimal(20, 2)
+  notes        String?
+  sent_at      DateTime?
+  responded_at DateTime?
+  created_by   String?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+  deleted_at   DateTime?
+
+  company   company @relation(fields: [company_id], references: [id])
+  customer  contact @relation(fields: [customer_id], references: [id])
+  items     sales_quote_item[]
+  sales_orders sales_order[]
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, status])
+  @@map("sales_quote")
+}
+
+model sales_quote_item {
+  id           String  @id @default(uuid())
+  tenant_id    String
+  quote_id     String
+  product_id   String?
+  description  String
+  qty          Decimal @default(1) @db.Decimal(20, 4)
+  unit_price   Decimal @db.Decimal(20, 2)
+  discount_pct Decimal @default(0) @db.Decimal(6, 2)
+  discount     Decimal @default(0) @db.Decimal(20, 2)
+  tax_code_id  String?
+  tax_amount   Decimal @default(0) @db.Decimal(20, 2)
+  line_total   Decimal @db.Decimal(20, 2)
+  sort_order   Int     @default(0)
+
+  quote    sales_quote @relation(fields: [quote_id], references: [id], onDelete: Cascade)
+  product  product?    @relation(fields: [product_id], references: [id])
+  tax_code tax_code?   @relation(fields: [tax_code_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([quote_id])
+  @@map("sales_quote_item")
+}
+
+model sales_order {
+  id           String   @id @default(uuid())
+  tenant_id    String
+  company_id   String
+  customer_id  String
+  quote_id     String?
+  invoice_id   String?
+  doc_no       String
+  order_date   DateTime @db.Date
+  est_delivery DateTime? @db.Date
+  payment_terms Int    @default(30)
+  currency     String   @default("IDR")
+  status       String   @default("draft") // draft | confirmed | partial | fulfilled | cancelled
+  subtotal     Decimal  @db.Decimal(20, 2)
+  discount     Decimal  @default(0) @db.Decimal(20, 2)
+  tax_total    Decimal  @default(0) @db.Decimal(20, 2)
+  other_cost   Decimal  @default(0) @db.Decimal(20, 2)
+  total        Decimal  @db.Decimal(20, 2)
+  notes        String?
+  sent_at      DateTime?
+  confirmed_at DateTime?
+  cancelled_at DateTime?
+  created_by   String?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+  deleted_at   DateTime?
+
+  company  company @relation(fields: [company_id], references: [id])
+  customer contact @relation(fields: [customer_id], references: [id])
+  quote    sales_quote? @relation(fields: [quote_id], references: [id])
+  invoice  sales_invoice? @relation(fields: [invoice_id], references: [id])
+  items    sales_order_item[]
+  deliveries delivery_note[]
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([company_id, status])
+  @@map("sales_order")
+}
+
+model sales_order_item {
+  id           String  @id @default(uuid())
+  tenant_id    String
+  order_id     String
+  product_id   String?
+  description  String
+  qty          Decimal @default(1) @db.Decimal(20, 4)
+  unit_price   Decimal @db.Decimal(20, 2)
+  discount_pct Decimal @default(0) @db.Decimal(6, 2)
+  discount     Decimal @default(0) @db.Decimal(20, 2)
+  tax_code_id  String?
+  tax_amount   Decimal @default(0) @db.Decimal(20, 2)
+  line_total   Decimal @db.Decimal(20, 2)
+  qty_reserved Decimal @default(0) @db.Decimal(20, 4)
+  qty_delivered Decimal @default(0) @db.Decimal(20, 4)
+  sort_order   Int     @default(0)
+
+  order    sales_order @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  product  product?    @relation(fields: [product_id], references: [id])
+  tax_code tax_code?   @relation(fields: [tax_code_id], references: [id])
+  delivery_items delivery_note_item[]
+
+  @@index([tenant_id])
+  @@index([order_id])
+  @@map("sales_order_item")
+}
+
+model delivery_note {
+  id           String   @id @default(uuid())
+  tenant_id    String
+  company_id   String
+  order_id     String
+  doc_no       String
+  delivery_date DateTime @db.Date
+  status       String   @default("shipped") // draft | shipped | delivered | cancelled
+  notes        String?
+  posted_journal_id String?
+  created_by   String?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  company company @relation(fields: [company_id], references: [id])
+  order   sales_order @relation(fields: [order_id], references: [id])
+  items   delivery_note_item[]
+  journal_entry journal_entry? @relation(fields: [posted_journal_id], references: [id])
+
+  @@unique([company_id, doc_no])
+  @@index([tenant_id])
+  @@index([order_id])
+  @@map("delivery_note")
+}
+
+model delivery_note_item {
+  id            String  @id @default(uuid())
+  tenant_id     String
+  delivery_id   String
+  order_item_id String
+  product_id    String?
+  description   String
+  qty           Decimal @db.Decimal(20, 4)
+
+  delivery   delivery_note     @relation(fields: [delivery_id], references: [id], onDelete: Cascade)
+  order_item sales_order_item  @relation(fields: [order_item_id], references: [id])
+  product    product?          @relation(fields: [product_id], references: [id])
+
+  @@index([tenant_id])
+  @@index([delivery_id])
+  @@map("delivery_note_item")
+}
