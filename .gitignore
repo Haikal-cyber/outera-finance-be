@@ -3,3 +3,6 @@ dist/
 .env
 *.log
 coverage/
+uploads/
+*.tsbuildinfo
+.DS_Store

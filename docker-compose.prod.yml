@@ -1,0 +1,79 @@
+name: outera
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: outera-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: outera
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: outera
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - outera-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U outera -d outera"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: outera-redis
+    restart: unless-stopped
+    networks:
+      - outera-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      target: runner
+    container_name: outera-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgresql://outera:${POSTGRES_PASSWORD}@postgres:5432/outera?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ACCESS_TTL: "900"
+      JWT_REFRESH_TTL: "2592000"
+    volumes:
+      - uploads:/app/uploads
+    networks:
+      - outera-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  migrate:
+    build:
+      context: .
+      target: build
+    profiles: ["migrate"]
+    command: npx prisma migrate deploy
+    environment:
+      DATABASE_URL: postgresql://outera:${POSTGRES_PASSWORD}@postgres:5432/outera?schema=public
+    networks:
+      - outera-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+networks:
+  outera-net:
+    name: outera-net
+
+volumes:
+  pgdata:
+  uploads:
