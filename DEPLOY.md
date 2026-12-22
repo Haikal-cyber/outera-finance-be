@@ -54,3 +54,57 @@ docker logs outera-backend
 
 Akses langsung tanpa domain (opsional): tambah `ports: ["3010:3000"]` di service
 `frontend` pada `frontend/docker-compose.prod.yml` — port 3000–3100 host sudah terpakai.
+
+## 5. CI/CD (GitHub Actions → GHCR → VPS)
+
+Workflow `.github/workflows/ci-cd.yml` di kedua repo:
+
+- **`test`** — tiap push & PR (backend: eslint + jest; frontend: eslint + typecheck).
+- **`build-and-push`** — hanya `main`: build image → push ke GHCR.
+  `latest` + `sha-<commit>` (backend juga `:tools` untuk service `migrate`).
+- **`deploy`** — SSH ke VPS → `docker compose pull` → migrate → `up -d`.
+
+### Setup satu kali
+
+Di VPS:
+
+```bash
+# PAT classic scope read:packages → https://github.com/settings/tokens
+echo "<PAT>" | docker login ghcr.io -u Haikal-cyber --password-stdin
+
+# SSH key khusus untuk GitHub Actions
+ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N ""
+cat ~/.ssh/github_deploy.pub >> ~/.ssh/authorized_keys
+cat ~/.ssh/github_deploy   # private key → GitHub secret VPS_SSH_KEY
+```
+
+Di tiap repo GitHub — Settings → Secrets → Actions:
+
+| Secret | Isi |
+|---|---|
+| `VPS_HOST` | IP VPS |
+| `VPS_USER` | `root` |
+| `VPS_PORT` | `22` |
+| `VPS_SSH_KEY` | private key `github_deploy` |
+
+### Deploy manual dari image GHCR (bypass CI)
+
+```bash
+cd ~/outera/backend
+docker compose -f docker-compose.prod.yml pull backend migrate
+docker compose -f docker-compose.prod.yml --profile migrate run --rm migrate
+docker compose -f docker-compose.prod.yml up -d backend
+```
+
+### Rollback
+
+Image lama tersimpan sebagai `sha-<commit>`:
+
+```bash
+# pin versi lama lalu up ulang
+docker tag ghcr.io/haikal-cyber/outera-finance-be:sha-<commit-lama> \
+           ghcr.io/haikal-cyber/outera-finance-be:latest
+docker compose -f docker-compose.prod.yml up -d backend
+```
+
+(atau edit `image:` di compose ke tag `sha-*` yang diinginkan)
