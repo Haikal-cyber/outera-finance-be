@@ -166,6 +166,23 @@ model refresh_token {
   @@map("refresh_token")
 }
 
+// OTP verifikasi email — payload registrasi disimpan sementara di sini;
+// tenant+user baru dibuat setelah kode terverifikasi.
+model email_otp {
+  id          String    @id @default(uuid())
+  email       String
+  purpose     String    // "register" | "reset"
+  code_hash   String    // sha256(kode)
+  payload     Json      // { password_hash, full_name, tenant_name }
+  attempts    Int       @default(0)
+  expires_at  DateTime
+  consumed_at DateTime?
+  created_at  DateTime  @default(now())
+
+  @@index([email, purpose])
+  @@map("email_otp")
+}
+
 model role {
   id        String   @id @default(uuid())
   tenant_id String

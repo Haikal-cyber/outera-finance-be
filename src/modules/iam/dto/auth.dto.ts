@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, Matches, MinLength } from 'class-validator';
 
 export class RegisterDto {
   @ApiProperty({ example: 'owner@contoh.co.id' })
@@ -18,6 +18,23 @@ export class RegisterDto {
   @ApiProperty({ example: 'PT Contoh Jaya' })
   @IsString()
   tenant_name: string;
+}
+
+export class VerifyOtpDto {
+  @ApiProperty()
+  @IsEmail()
+  email: string;
+
+  @ApiProperty({ example: '123456' })
+  @IsString()
+  @Matches(/^\d{6}$/)
+  code: string;
+}
+
+export class ResendOtpDto {
+  @ApiProperty()
+  @IsEmail()
+  email: string;
 }
 
 export class LoginDto {
